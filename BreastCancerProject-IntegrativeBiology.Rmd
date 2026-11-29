@@ -212,26 +212,25 @@ p1+p2
 ## Remove low qc
 
 Once the treshold have been set and the spots identified, we remove them from our dataset.
+
 ```{r}
-speBreast$global_outliers <- 
+speBreast$discard <- 
     speBreast$qc_lib_size | 
     speBreast$qc_detected
 
-plotObsQC(speBreast, plot_type="spot", annotate="global_outliers", point_size = 5)
+plotObsQC(speBreast, plot_type="spot", annotate="discard", point_size = 5)
 ```
-
-
+We also filter the genes that have zero counts.
 ```{r}
-plotCoords(speBreast, point_size = 5, annotate = 'annotation')
-
-speBreast$discard <- speBreast$global_outliers
-spe <- speBreast[, !speBreast$discard]
-
+dim(speBreast)
 # remove features with all 0 counts
-spe <- spe[rowSums(counts(spe)) > 0, ]
+spe <- speBreast[rowSums(counts(speBreast)) > 0, ]
 dim(spe)
-
-plotCoords(spe, point_size = 5, annotate = 'annotation')
+```
+Comparison between original annotated spots and filtered spots:
+```{r}
+spe <- speBreast[, !speBreast$discard]
+p0 + plotCoords(spe, point_size = 3, annotate = 'annotation')
 ```
 
 
@@ -252,6 +251,13 @@ summary(sizeFactors(spe))
 ```{r}
 hist(sizeFactors(spe), breaks = 50, main = "Histogram of size factors")
 ```
+
+```{r}
+spe$sizeFactor <- sizeFactors(spe)
+plotCoords(spe, point_size = 3, annotate = 'annotation') + plotCoords(spe, annotate = "sizeFactor", point_size = 3)
+boxplot(sizeFactor ~ annotation, data = as.data.frame(colData(spe)), las = 2)
+```
+
 
 ```{r}
 #assayNames(spe)
