@@ -17,6 +17,7 @@ library(scater)
 library(scran)
 library(scrapper)
 library(SpatialExperiment)
+library(ggplot2)
 ```
 
 ## Data loading
@@ -105,9 +106,13 @@ plotCoords(speBreast, annotate = "maxVAMP7", point_size = 5, pal = c("grey","red
 Violin plot of the QC metrics and scatterplot of QC metrics together
 
 ```{r}
-#First, we generate the GC features
-#We add in metadata the QC parameter calculated by the method
+# subset to keep only spots over tissue
+dim(speBreast)
+speBreast <- speBreast[, speBreast$in_tissue == 1]
+dim(speBreast)
 
+#we generate the GC features
+#We add in metadata the QC parameter calculated by the method
 speBreast <- quickRnaQc.se(speBreast, subsets = list())
 head(colData(speBreast))
 
@@ -116,19 +121,8 @@ p1 <- plotObsQC(speBreast,
     x_metric="detected", 
     y_metric="sum",
     y_threshold=600) + 
-    ggtitle("Library size vs. cells per spot")
+    ggtitle("Library size vs. cells per spot") + xlab('detected') + ylab('sum')
 p1
-
-#We compute the QC metrics for the experiment
-#qc <- computeRnaQcMetrics(assay(speBreast), sub=list())
-#qc
-
-#We filter the cells according to the generated suggested thresholds
-#filt <- suggestRnaQcThresholds(qc)
-#str(filt)
-#keep <- filterRnaQcMetrics(filt, qc)
-#summary(keep)
-
 ```
 
 We plot the QC
@@ -138,14 +132,20 @@ plotObsQC(speBreast, plot_type = 'violin', x_metric = 'sum') +
     xlab("Library size")
 plotObsQC(speBreast, plot_type = 'violin', x_metric = 'detected')  + 
     xlab("Genes per spot")
+plotObsQC(speBreast, plot_type="violin", x_metric = 'sum') + facet_wrap('annotation', 1)
 ```
 
+```{r}
+#par(mfrow=c(1, 2))
+hist(speBreast$sum, xlab="sum", main="UMIs per spot", breaks = 30)
+hist(speBreast$detected, xlab="detected", main="Genes per spot", breaks =30)
+```
 
 ```{r}
 # select QC thresholds for library size, 
 # detected features & mito. proportion
-speBreast$qc_lib_size <- speBreast$sum < 600
-speBreast$qc_detected <- speBreast$detected < 400
+speBreast$qc_lib_size <- speBreast$sum < 2000
+speBreast$qc_detected <- speBreast$detected < 1700
 
 # tabulate number of cells kept/flagged by each
 qc <- grep("^qc", names(colData(speBreast)))
@@ -153,16 +153,62 @@ sapply(colData(speBreast)[qc], table)
 
 # check spatial pattern of discarded spots
 p1 <- plotObsQC(speBreast, 
-    plot_type="spot", annotate="qc_lib_size") + 
-    ggtitle("Library size (< 600 UMI)")
+    plot_type="spot", annotate="qc_lib_size", point_size = 5) + 
+    ggtitle("Library size (< 2000 UMI)")
 
 p2 <- plotObsQC(speBreast, 
-    plot_type="spot", annotate="qc_detected") + 
-    ggtitle("Detected genes (< 400 genes)")
-
+    plot_type="spot", annotate="qc_detected", point_size = 5) + 
+    ggtitle("Detected genes (< 1200 genes)")
 p1
 p2
 ```
+```{r}
+plotObsQC(speBreast, 
+    plot_type="scatter", 
+    x_metric="detected", 
+    y_metric="sum",
+    y_threshold=2000, x_threshold = 1700) + 
+    ggtitle("Library size vs. cells per spot") + xlab('detected') + ylab('sum')
+```
+```{r}
+# library size and outliers
+p1 <- plotObsQC(speBreast, 
+    plot_type="violin", x_metric="sum", 
+    annotate="qc_lib_size", point_size=0.5) + 
+    xlab("Library size")
+
+# detected genes and outliers
+p2 <- plotObsQC(speBreast, 
+    plot_type="violin", x_metric="detected", 
+    annotate="qc_detected", point_size=0.5) + 
+    xlab("Detected genes")
+p1
+p2
+```
+## Remove low qc
+
+```{r}
+speBreast$global_outliers <- 
+    speBreast$qc_lib_size | 
+    speBreast$qc_detected
+
+plotObsQC(speBreast, plot_type="spot", annotate="global_outliers", point_size = 5)
+```
+
+
+```{r}
+plotCoords(speBreast, point_size = 5, annotate = 'annotation')
+
+speBreast$discard <- speBreast$global_outliers
+spe <- speBreast[, !speBreast$discard]
+
+# remove features with all 0 counts
+spe <- spe[rowSums(counts(spe)) > 0, ]
+dim(spe)
+
+plotCoords(spe, point_size = 5, annotate = 'annotation')
+```
+
 
 ## Normalization
 
@@ -173,7 +219,7 @@ This method is simple, fast and generally provides a good baseline.
  
 ```{r}
 # calculate logcounts using library size factors
-spe <- normalizeRnaCounts.se(speBreast)
+spe <- normalizeRnaCounts.se(spe)
 
 summary(sizeFactors(spe))
 ```
@@ -185,7 +231,7 @@ hist(sizeFactors(spe), breaks = 50, main = "Histogram of size factors")
 ```{r}
 #assayNames(spe)
 
-plotCoords(speBreast, annotate = vamp7, point_size = 5) + ggtitle("VAMP7")
+plotCoords(spe, annotate = vamp7, point_size = 5) + ggtitle("VAMP7")
 plotCoords(spe, annotate = vamp7, assay_name='logcounts', point_size = 5) + ggtitle("VAMP7 Normalized")
 ```
 
@@ -217,7 +263,7 @@ sel <- rownames(spe)[rd$hvg]
 length(sel)
 MVG <- rowData(spe)$symbol[which.max(rd$variances)]
 MVG
-SPP1 <- rownames(speBreast)[rowData(speBreast)$symbol == 'SPP1'] 
+SPP1 <- rownames(spe)[rowData(spe)$symbol == 'SPP1'] 
 ```
 
 
@@ -226,5 +272,99 @@ Plot the normalized expression values of the most variable gene
 plotCoords(spe, annotate =SPP1 , assay_name='logcounts', point_size = 5) + ggtitle("SPP1")
 ```
 
+## Dimensionality reduction - PCA
+We can apply PCA to the set of top HVG to reduce the dimensionality of the dataset, and retain the top 50 PCs for further downstream analysis
 
+ -Reduce noise
+```{r}
+set.seed(67)
+```
+
+ - Calculate PC
+```{r}
+spe <- runPca.se(spe, features = sel, number = 50)
+colnames(reducedDim(spe, "PCA")) <- paste0(
+    "PC", seq_len(ncol(reducedDim(spe, "PCA"))))
+```
+ 
+ -Plot top 2 PCA dimensions
+```{r}
+plotPCA(spe)
+```
+ 
+ - Plot annotation in PCA reduced dimensions
+```{r}
+plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'annotation')
+```
+
+### Inspect the spatial distribution of the top PCs
+```{r}
+library(scrapper)
+library(ggspavis)
+library(pheatmap)
+library(patchwork)
+library(BayesSpace)
+library(SpatialExperiment)
+library(pals)
+```
+
+```{r}
+pcs <- reducedDim(spe, "PCA")
+pcs <- pcs[, seq_len(4)]
+lapply(colnames(pcs), \(.) {
+    spe[[.]] <- pcs[, .]
+    plotCoords(spe, annotate = .)
+}) |> 
+    wrap_plots(nrow = 1) & coord_equal() & 
+    geom_point(shape = 16, stroke = 0, size = 2) & 
+    scale_color_gradientn(colors = pals::jet(), n.breaks = 3) & 
+    theme_void() & theme(
+        plot.title = element_text(hjust = 0.5), 
+        legend.key.width = unit(0.2, "lines"), 
+        legend.key.height = unit(0.8, "lines"))
+```
+
+## Dimensionality reduction - uMAP
+
+- Compute UMAP on the set of top 50 PCs
+-Plot top 2 UMAP dimensions
+```{r}
+spe <- runUmap.se(spe, reddim.type = "PCA", num.dim = 50)
+plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2)
+```
+
+- Plot annotations on UMAP
+```{r}
+plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'annotation')
+```
+
+## Clustering
+
+- Compute BayesSpace clustering of the spots applied to the PCs
+-Store the cluster labels in column 'BayesSpace' in ColData
+-Visualize the Clusters in the spatial coordinates on the tissue slide
+```{r}
+# run BayesSpace clustering
+.spe <- spatialPreprocess(spe, skip.PCA = TRUE)
+.spe <- spatialCluster(.spe, nrep = 1000, burn.in = 100, q = 5, d = 20)
+
+# cluster labels
+table(spe$BayesSpace <- factor(.spe$spatial.cluster))
+
+# using plotting functions from ggspavis package
+# and formatting using patchwork package
+plotCoords(spe, annotate = "annotation", point_size = 3) + plotCoords(spe, point_size = 3, annotate = "BayesSpace") + 
+  plot_layout() & 
+  theme(legend.key.size = unit(0, "lines")) & 
+  scale_color_manual(values = unname(pals::trubetskoy()))
+```
+
+-Visualize the clusters in hte PCA reduced dimensions squares
+```{r}
+plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'annotation')
+```
+
+```{r}
+plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'annotation')
+```
 
