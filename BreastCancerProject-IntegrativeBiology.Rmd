@@ -115,31 +115,38 @@ dim(speBreast)
 #We add in metadata the QC parameter calculated by the method
 speBreast <- quickRnaQc.se(speBreast, subsets = list())
 head(colData(speBreast))
-
-p1 <- plotObsQC(speBreast, 
-    plot_type="scatter", 
-    x_metric="detected", 
-    y_metric="sum",
-    y_threshold=600) + 
-    ggtitle("Library size vs. cells per spot") + xlab('detected') + ylab('sum')
-p1
+table(speBreast$keep) #This tells us how many spots are being kept, considering only the quality filtering done by quickRnaQc.
 ```
 
-We plot the QC
+When obtaining the amount of filtered spots using the quickRnaQc tool, we decided to locate where the filtered spots are comparing them to our annotation data.  Since we perceived that a considerable amount of spots (27) were being filtered we compared the plots to see if they are being drawn to a specific area within our tissue annotation.
 
 ```{r}
+plotObsQC(speBreast,
+          plot_type = "spot", annotate = "keep", point_size = 3) +
+  plotCoords(speBreast, point_size = 3, annotate = "annotation")
+  
+```
+As we can see, all of the spots are being concentrated in the necrosis annotated area where near-complete RNA degradation leaves too little signal for analysis. However, if we removed the entirety of the necrotic area it would bias the necrosis cluster (when performing the cluster analysis) towards its higher-count edge, so it will no longer represent the whole region.
+
+We plot the violin plot to see the distribution and possible outliers to generate our own thresholds later in the analysis.
+
+```{r, message=FALSE}
 plotObsQC(speBreast, plot_type = 'violin', x_metric = 'sum') + 
-    xlab("Library size")
-plotObsQC(speBreast, plot_type = 'violin', x_metric = 'detected')  + 
+    xlab("Library size") + plotObsQC(speBreast, plot_type = 'violin', x_metric = 'detected')  + 
     xlab("Genes per spot")
-plotObsQC(speBreast, plot_type="violin", x_metric = 'sum') + facet_wrap('annotation', 1)
-```
 
+
+plotObsQC(speBreast, plot_type="violin", x_metric = 'sum') + facet_wrap('annotation', 1) + xlab("Tissue")
+```
+Most low counts are found in the necrosis annotated area (as expected from the RNA degradation).
+
+We visualize the distribution of the counts and the detected genes per spot to search for an appropriate threshold.
 ```{r}
-#par(mfrow=c(1, 2))
+par(mfrow=c(1, 2))
 hist(speBreast$sum, xlab="sum", main="UMIs per spot", breaks = 30)
 hist(speBreast$detected, xlab="detected", main="Genes per spot", breaks =30)
 ```
+Using a threshold of <2000 for the library size (sum) and <1700 for the detected genes we visualize how many spots are being dismissed.
 
 ```{r}
 # select QC thresholds for library size, 
@@ -150,26 +157,44 @@ speBreast$qc_detected <- speBreast$detected < 1700
 # tabulate number of cells kept/flagged by each
 qc <- grep("^qc", names(colData(speBreast)))
 sapply(colData(speBreast)[qc], table)
+```
+Using this threshold only 11 spots are being filtered. This shows a more manageable quantity than the previous value obtained with the QuickRnaQC.se tool. We then explore where these spots are localized within our array and compare it to our annotated data.
 
+```{r}
 # check spatial pattern of discarded spots
 p1 <- plotObsQC(speBreast, 
-    plot_type="spot", annotate="qc_lib_size", point_size = 5) + 
+    plot_type="spot", annotate="qc_lib_size", point_size = 3) + 
     ggtitle("Library size (< 2000 UMI)")
 
 p2 <- plotObsQC(speBreast, 
-    plot_type="spot", annotate="qc_detected", point_size = 5) + 
-    ggtitle("Detected genes (< 1200 genes)")
-p1
-p2
+    plot_type="spot", annotate="qc_detected", point_size = 3) + 
+    ggtitle("Detected genes (< 1700 genes)")
+p0 = plotCoords(speBreast, point_size = 3, annotate = 'annotation')
 ```
+
+```{r}
+p1 +p0
+```
+Filtered spots corresponds mostly to the necrotic area of the tissue.
+
+```{r}
+p2 + p0
+```
+Same spots are filtered for the detected gene spots.
+They still sit in or right next to the necrotic area like with the filtering done with QuickRnaQc.se, so the threshold isn't completely independent of the annotation. However, the main difference is that the most extreme spots are being removed (based on the histograms previously obtained). With RNA counts that low, the spots are close to empty and carry very little usable expression signal, even if their low counts come from necrosis. The necrosis region stays well represented.
+
+Visualization of the thresholds and the cuts on the histogram is as follows.
+
 ```{r}
 plotObsQC(speBreast, 
     plot_type="scatter", 
     x_metric="detected", 
     y_metric="sum",
     y_threshold=2000, x_threshold = 1700) + 
-    ggtitle("Library size vs. cells per spot") + xlab('detected') + ylab('sum')
+    ggtitle("Library size vs. detected genes") + xlab('detected') + ylab('sum')
 ```
+Filtered spots on the violin plot are distributed outside the main density region. Their removal shouldn't represent a loss on biological signal within our stastical analysis.
+
 ```{r}
 # library size and outliers
 p1 <- plotObsQC(speBreast, 
@@ -182,11 +207,11 @@ p2 <- plotObsQC(speBreast,
     plot_type="violin", x_metric="detected", 
     annotate="qc_detected", point_size=0.5) + 
     xlab("Detected genes")
-p1
-p2
+p1+p2
 ```
 ## Remove low qc
 
+Once the treshold have been set and the spots identified, we remove them from our dataset.
 ```{r}
 speBreast$global_outliers <- 
     speBreast$qc_lib_size | 
@@ -354,6 +379,7 @@ table(spe$BayesSpace <- factor(.spe$spatial.cluster))
 # using plotting functions from ggspavis package
 # and formatting using patchwork package
 plotCoords(spe, annotate = "annotation", point_size = 3) + plotCoords(spe, point_size = 3, annotate = "BayesSpace") + 
+
   plot_layout() & 
   theme(legend.key.size = unit(0, "lines")) & 
   scale_color_manual(values = unname(pals::trubetskoy()))
@@ -367,4 +393,3 @@ plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'BayesSpace') +
 ```{r}
 plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'annotation')
 ```
-
