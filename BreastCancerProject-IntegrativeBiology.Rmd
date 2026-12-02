@@ -322,7 +322,7 @@ colnames(reducedDim(spe, "PCA")) <- paste0(
 ```{r}
 plotPCA(spe)
 ```
- 
+
  - Plot annotation in PCA reduced dimensions
 ```{r}
 plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'annotation')
@@ -366,10 +366,11 @@ plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2)
 
 - Plot annotations on UMAP
 ```{r}
-plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'annotation')
+plotReducedDim(spe, dimred = 'UMAP', ncomponents = 4, colour_by = 'annotation')
 ```
 
 ## Clustering
+
 
 - Compute BayesSpace clustering of the spots applied to the PCs
 -Store the cluster labels in column 'BayesSpace' in ColData
@@ -384,18 +385,101 @@ table(spe$BayesSpace <- factor(.spe$spatial.cluster))
 
 # using plotting functions from ggspavis package
 # and formatting using patchwork package
-plotCoords(spe, annotate = "annotation", point_size = 3) + plotCoords(spe, point_size = 3, annotate = "BayesSpace") + 
+plotCoords(spe, annotate = "annotation", point_size = 3) + plotCoords(spe, point_size = 3, annotate = "BayesSpace") 
 
   plot_layout() & 
   theme(legend.key.size = unit(0, "lines")) & 
   scale_color_manual(values = unname(pals::trubetskoy()))
 ```
-
 -Visualize the clusters in hte PCA reduced dimensions squares
 ```{r}
-plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'PCA', ncomponents = 2, colour_by = 'annotation')
+plotReducedDim(spe, dimred = 'PCA', ncomponents = 4, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'PCA', ncomponents = 4, colour_by = 'annotation')
 ```
 
 ```{r}
-plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'UMAP', ncomponents = 2, colour_by = 'annotation')
+plotReducedDim(spe, dimred = 'UMAP', ncomponents = 4, colour_by = 'BayesSpace') + plotReducedDim(spe, dimred = 'UMAP', ncomponents = 4, colour_by = 'annotation')
 ```
+
+## Differentially expressed genes (DEGs)
+
+```{r}
+sum(rowData(spe)$hvg)
+```
+
+```{r}
+# visualize mean-variance relationship
+par(mar=c(4, 4, 0, 0))
+rd <- rowData(spe)
+plot(rd$means, rd$variances, cex=0.5, 
+    col=c("black", "dodgerblue")[rd$hvg+1], 
+    xlab="mean expression", ylab="variance")
+curve(approxfun(rd$means, rd$fitted)(x), col="tomato", lwd=2, add=TRUE)
+```
+
+We identify marker genes by selecting up-regulated hvgs within the clusters.
+```{r}
+# differential gene expression analysis
+mgs <- scoreMarkers.se(spe, groups=spe$BayesSpace)
+# select for a few markers per cluster
+deg <- lapply(mgs, \(df) head(rownames(df), 15))
+length(deg <- unique(unlist(deg)))
+```
+
+```{r}
+# compute cluster-wise averages
+pbs <- aggregateAcrossCells.se(spe[deg, ], spe$BayesSpace, assay.type="logcounts")
+mtx <- t(sweep(assay(pbs, "sums"), 2, pbs$counts, `/`))
+# use gene symbols as feature names
+rownames(mtx) <- pbs$BayesSpace
+colnames(mtx) <- rowData(spe[deg, ])$symbol
+# using pheatmap package
+pheatmap(mat=mtx, scale="column")
+```
+
+Testing with non-spatial clustering
+
+```{r}
+# build cellular shared nearest-neighbor (SNN) graph;
+# cluster using Leiden community detection algorithm
+spe <- clusterGraph.se(spe,
+    reddim.type="PCA", 
+    output.name="Leiden",
+    method="leiden", 
+    resolution=1.2, 
+    num.neighbors=20,
+    more.build.args=list(weight.scheme="jaccard"))
+table(spe$Leiden)
+```
+```{r}
+
+# cluster labels
+table(spe$Leiden <- factor(spe$Leiden))
+
+# using plotting functions from ggspavis package
+# and formatting using patchwork package
+plotCoords(spe, annotate = "annotation", point_size = 8) + plotCoords(spe, point_size = 8, annotate = "Leiden")  + plotCoords(spe,point_size = 8, annotate = 'BayesSpace')
+
+  plot_layout() & 
+  theme(legend.key.size = unit(0, "lines")) & 
+  scale_color_manual(values = unname(pals::trubetskoy()))
+```
+```{r}
+# differential gene expression analysis
+mgs <- scoreMarkers.se(spe, groups=spe$Leiden)
+# select for a few markers per cluster
+deg <- lapply(mgs, \(df) head(rownames(df), 15))
+length(deg <- unique(unlist(deg)))
+```
+
+```{r}
+# compute cluster-wise averages
+pbs <- aggregateAcrossCells.se(spe[deg, ], spe$Leiden, assay.type="logcounts")
+mtx <- t(sweep(assay(pbs, "sums"), 2, pbs$counts, `/`))
+# use gene symbols as feature names
+rownames(mtx) <- pbs$Leiden
+colnames(mtx) <- rowData(spe[deg, ])$symbol
+# using pheatmap package
+pheatmap(mat=mtx, scale="column")
+```
+
+
